@@ -77,6 +77,7 @@ def plot_predictions_grid(
     patch_coords: Optional[List[Tuple[int, int, int, int]]] = None,
     metrics_df: Optional[pd.DataFrame] = None,
     save_path: Optional[str] = None,
+    compact_save: bool = False,
     cmap: str = "gray",
     panel_width: float = 4.0,
     show_plot: bool = True,
@@ -123,6 +124,9 @@ def plot_predictions_grid(
         Each row corresponds to a sample; column names become metric labels.
         Only used when predictions is provided.
     :param save_path: If provided, saves the figure to this path.
+    :param compact_save: Choose the save DPI from the displayed patch dimensions.
+        The most demanding input, target, or prediction panel sets the resolution.
+        Raw overview panels share that DPI. The default save DPI is 300.
     :param cmap: Matplotlib colormap for image display (default: "gray").
     :param panel_width: Width of each panel in inches (default: 4.0).
     :param show_plot: Whether to display the plot (default: True).
@@ -355,7 +359,18 @@ def plot_predictions_grid(
 
     # Save and/or show
     if save_path:
-        plt.savefig(save_path, bbox_inches="tight", dpi=300)
+        dpi = 300
+        if compact_save:
+            # Each column has the same image shape in all rows. Use its active
+            # axes bounds after imshow's aspect adjustment and subplot spacing.
+            patch_dpis = []
+            for ax in axes[0, len(raw_titles):]:
+                height, width = ax.images[0].get_array().shape
+                bounds = ax.get_position()
+                patch_dpis.extend((width / (bounds.width * fig_width),
+                                   height / (bounds.height * fig_height)))
+            dpi = max(patch_dpis)
+        fig.savefig(save_path, bbox_inches="tight", dpi=dpi)
     if show_plot:
         plt.show()
     else:
@@ -381,7 +396,7 @@ def plot_dataset_grid(
     :param indices: List of dataset indices to display.
     :param save_path: Optional path to save the figure.
     :param kwargs: Additional arguments passed to `plot_predictions_grid`.
-        Includes all display scaling/limits options, row_label_prefix, cmap, panel_width, show_plot, wspace, hspace,
+        Includes all display scaling/limits options, row_label_prefix, compact_save, cmap, panel_width, show_plot, wspace, hspace,
         raw_channel_indices, input_channel_indices, target_channel_indices, prediction_channel_indices,
         raw_channel_names, input_channel_names, target_channel_names, prediction_channel_names.
     """
@@ -434,7 +449,7 @@ def plot_predictions_grid_from_model(
     :param device: Device for inference ("cpu" or "cuda").
     :param save_path: Optional path to save the figure.
     :param kwargs: Additional arguments passed to `plot_predictions_grid`.
-        Includes all display scaling/limits options, row_label_prefix, cmap, panel_width, show_plot, wspace, hspace,
+        Includes all display scaling/limits options, row_label_prefix, compact_save, cmap, panel_width, show_plot, wspace, hspace,
         raw_channel_indices, input_channel_indices, target_channel_indices, prediction_channel_indices,
         raw_channel_names, input_channel_names, target_channel_names, prediction_channel_names.
     """
