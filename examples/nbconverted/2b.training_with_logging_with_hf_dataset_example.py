@@ -48,6 +48,20 @@ from virtual_stain_flow.models.unet import UNet
 
 
 # ## Retrieve Data from HF
+# 
+# ### Data source and prediction task
+# 
+# This demo uses the [Hugging Face CPJUMP JPEG export](https://huggingface.co/datasets/greasycat/cpjump_jpeg_q50_8b), distributed as **WebDataset tar shards**. 
+# It is derived from JUMP pilot microscopy data; see the [CPJUMP1 project](https://github.com/jump-cellpainting/2024_Chandrasekaran_NatureMethods_CPJUMP1) for the original experiment and metadata. 
+# We select only the plate shard named `BR00116991__2020-11-05T19_51_35-Measurement1.tar.gz` for demo purposes.
+# 
+# | Role | Acquisition channel | Meaning in this example |
+# | --- | --- | --- |
+# | Input | ch07 | Middle-plane brightfield image |
+# | Target | ch05 | DNA fluorescence image |
+# 
+# Each streamed record contains an acquisition key (`__key__`) and compressed JPEG data (`jpg`). 
+# The repository name identifies a quality-50, 8-bit JPEG export, the repository currently has no dataset card documenting its upstream intensity conversion.
 
 # In[2]:
 
@@ -116,13 +130,19 @@ ds.save_to_disk(f"{CACHE_DIR}/paired")
 
 # ## Prepare native HF datasets and centered 128×128 crops
 # 
-# The streaming ingestion above creates map-style `Dataset` splits containing paired grayscale JPEG images and metadata.
+# ### From JPEG pairs to tensors
 # 
-# The JPEG is **8-bit and lossy** (evident from the montage preview). 
-# Scale both channels by 255 (not 65535), preserving their relative intensities without per-image min/max scaling. 
-# Native center cropping applies the same spatial region before normalization. 
+# `HuggingFaceImageDataset` wraps each map-style HF split, declares `input` and `target` as image columns, and reads the selected planes without automatic intensity scaling. JPEGs must decode to nonempty numeric **grayscale H×W arrays** with matching dimensions; RGB images are not silently converted. The notebook also checks that sampled raw crops have `uint8` dtype.
 # 
-# The final complete well is held out before cropping, so crops from that well cannot enter training. 
+# `.center_crop(CROP_SIZE)` creates one native view sample for each source pair. For a source width $W$ and height $H$, the top-left corner is $x=\lfloor(W-128)/2\rfloor$, $y=\lfloor(H-128)/2\rfloor$. Both channels use the same 128×128 region; there is **no resizing, padding, or image registration**, and a source smaller than the crop raises an error. Creating the view decodes active image planes to determine dimensions but does not retain those pixel arrays. Source metadata and row mapping are preserved.
+# 
+# On sample access, the adapter decodes the requested images, extracts the crop, and stacks each channel into **C×H×W** arrays. `get_raw_item()` returns unnormalized arrays. Inherited `__getitem__()` then applies `MaxScaleNormalize(255)` and returns float32 PyTorch tensors. For these nonnegative 8-bit images, normalization is simply $v_{\mathrm{tensor}}=v_{\mathrm{JPEG}}/255$, giving values in [0, 1]. It does **not** normalize each image by its own maximum or recover the original fluorescence intensity scale. A loader batch has shape **B×1×128×128** for both BF and DNA.
+# 
+# No gamma correction, augmentation, segmentation, background subtraction, or constant-target filtering is applied. Sparse or nearly flat DNA center crops remain in training. The first up-to-five samples of each split are previewed; these are deterministic examples, not a representative random sample. Plot display scaling can enhance faint contrast without changing the tensors used for training.
+# 
+# ### Optional tiling
+# 
+# Replace `.center_crop(CROP_SIZE)` with `.tile(CROP_SIZE)` to obtain all full non-overlapping 128×128 tiles on a centered grid. Edge remainders are omitted, and each tile repeats its source metadata. Perform this after the well split, as here, so every tile from a held-out source remains held out. Tiling increases the number of regions but does not create additional independent wells.
 
 # In[3]:
 
@@ -156,6 +176,14 @@ for split, dataset in crop_datasets.items():
 
 
 # ## Configure and train
+# 
+# The U-Net maps one BF channel to one DNA channel and uses a sigmoid output for normalized predictions. Training uses Adam with learning rate `2e-4`, batch size 32, and 150 epochs. With 27 center-crop training samples, the default loader currently produces only one training batch per epoch; this is a workflow demo, not a tuned benchmark.
+# 
+# The objective is **L1 − MS-SSIM**: minimize absolute pixel error while maximizing structural similarity. MS-SSIM uses a fixed normalized data range of 1.0 and four scales suitable for 128×128 crops. The negative weight belongs to the similarity term; the combined objective may be negative and is not a standalone image-quality score. Very sparse DNA targets can make structural comparisons less informative, so inspect both separate metrics and prediction plots.
+# 
+# The configuration cell builds loaders, callbacks, optimizer, and trainer, then checks a two-sample prediction under `torch.no_grad()` in evaluation mode. It performs no optimizer step. Only the separate **Start training** cell begins optimization and contacts MLflow. The training loader shuffles samples; validation does not. A Torch seed is set, but this alone does not guarantee fully deterministic CUDA runs.
+# 
+# MLflow records losses, configuration, model checkpoints, and prediction plots from fixed preview indices. The run tags record the HF repository, shard, channels, held-out well, and crop size. Best-model selection uses A04 validation, so any final generalization claim requires additional held-out wells or plates that were not used for tuning.
 
 # In[4]:
 
