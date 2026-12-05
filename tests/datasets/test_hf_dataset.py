@@ -68,6 +68,12 @@ def test_raw_images(adapter, hf_source):
 
 
 def test_inherited_transforms(adapter, hf_source):
+    """
+    Ensures that the adapter correctly applies inherited and specific
+        transforms to input and target images instead of losing them and
+        returning everything raw. This is intended behavior for all dataset
+        implementations in this repo.
+    """
     _, planes = hf_source
     for actual, key in zip(adapter[0], ("bf", "dna")):
         torch.testing.assert_close(actual, torch.from_numpy(planes[key][0:1]), rtol=0, atol=0)
