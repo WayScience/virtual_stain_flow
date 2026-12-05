@@ -32,7 +32,7 @@ dependencies = [
   "tifffile",
   "pandera[pandas]",
   "boto3",
-  "imagecodecs>=2026.5.10",
+  "imagecodecs",
   "datasets==5.2.0" # prone to conflicting with pillow thereby pinned exact
 ]
 
