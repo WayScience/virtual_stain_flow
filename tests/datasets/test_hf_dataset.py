@@ -101,3 +101,51 @@ def test_invalid_columns(hf_source, settings, message):
     options = dict(image_columns=["bf", "dna"], input_channel_keys="bf", target_channel_keys="dna")
     with pytest.raises(ValueError, match=message):
         HuggingFaceImageDataset(source, **(options | settings))
+
+
+@pytest.mark.parametrize("method, coordinates", [
+    ("center_crop", [(4, 2)]),
+    ("tile", [(1, 1), (4, 1), (7, 1), (1, 4), (4, 4), (7, 4)]),
+])
+def test_native_crops(method, coordinates):
+    plane = np.arange(88, dtype=np.float32).reshape(8, 11)
+    source = Dataset.from_dict({
+        "bf": [embedded_tiff(plane), embedded_tiff(plane + 100)],
+        "dna": [embedded_tiff(plane * 2), embedded_tiff((plane + 100) * 2)],
+        "mask": [embedded_tiff(plane.astype(np.uint16))] * 2,
+        "tile_id": ["a", "b"],
+    }, features=Features({"bf": Image(), "dna": Image(), "mask": Image(),
+                          "tile_id": Value("string")}))
+    original = HuggingFaceImageDataset(
+        source, image_columns=["bf", "dna"], mask_columns=["mask"],
+        input_channel_keys="bf", target_channel_keys="dna",
+        transforms=[MaxScaleNormalize(1000)],
+    )
+    original.get_raw_item(1)
+    view = getattr(original, method)(3)
+    assert original.index_state.last == 1
+    assert view.index_state.last is None
+    assert view.indices == [0] * len(coordinates) + [1] * len(coordinates)
+    assert view.metadata.tile_id.tolist() == ["a"] * len(coordinates) + ["b"] * len(coordinates)
+    for i, (x, y) in enumerate(coordinates * 2):
+        expected = (plane + (100 if i >= len(coordinates) else 0))[None, y:y + 3, x:x + 3]
+        inputs, targets = view.get_raw_item(i)
+        np.testing.assert_array_equal(inputs, expected)
+        np.testing.assert_array_equal(targets, expected * 2)
+        np.testing.assert_array_equal(view.get_masks(), plane[None, y:y + 3, x:x + 3])
+        np.testing.assert_array_equal(view[i][0].numpy(), expected / 1000)
+    subset = view.subset([len(view) - 1, 0])
+    assert subset.index_state.last is None
+    assert subset.indices == [1, 0]
+    nested = subset.center_crop(1)
+    for i in range(2):
+        np.testing.assert_array_equal(nested.get_raw_item(i)[0], subset.get_raw_item(i)[0][:, 1:2, 1:2])
+        np.testing.assert_array_equal(nested.get_masks(i), subset.get_masks(i)[:, 1:2, 1:2])
+    assert original.get_raw_item(0)[0].shape == (1, 8, 11)
+
+
+@pytest.mark.parametrize("method", ["center_crop", "tile"])
+@pytest.mark.parametrize("size", [0, -1, True, 1.5, 4])
+def test_invalid_crop_size(adapter, method, size):
+    with pytest.raises(ValueError):
+        getattr(adapter, method)(size)
