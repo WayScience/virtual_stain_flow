@@ -6,11 +6,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "virtual_stain_flow"
-version = "0.4.11"
+version = "0.4.12"
 description = "For developing virtual staining models"
 requires-python = ">=3.10"
 dependencies = [
-  "pyarrow",
+  "pyarrow>=24.0.0,<26.0.0",
+  "pillow>=12.0.0,<13.0.0",
   "numpy",
   "pandas>=2.1",
   "seaborn",
@@ -24,14 +25,15 @@ dependencies = [
   "monai",
   "pytorch-lightning",
   "torchmetrics",
-  "mlflow",
+  "mlflow>=3.13.0",
   "ipython",
   "jupyter",
   "notebook",
   "tifffile",
   "pandera[pandas]",
   "boto3",
-  "imagecodecs"
+  "imagecodecs",
+  "datasets==5.2.0" # prone to conflicting with pillow thereby pinned exact
 ]
 
 [project.optional-dependencies]
