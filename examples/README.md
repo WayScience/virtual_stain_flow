@@ -15,12 +15,17 @@ This downloads the full 50GB of brightfield and fluorescence microscopy images f
 
 ### 2. Run Examples
 
-Two example notebooks demonstrate core workflows:
+Example notebooks demonstrate core workflows:
 
 - **`1.modular_unet_example.ipynb`** - Building and configuring UNet models.
 Does not require dataset downloads.
 - **`2.training_with_logging_example.ipynb`** - Training with MLflow logging and callbacks. 
 Requires dataset and setting up of a mlflow tracking server.
+- [2b.training_with_logging_with_hf_dataset_example.ipynb](2b.training_with_logging_with_hf_dataset_example.ipynb) -
+Pairs ch07 brightfield and ch05 DNA from a single Hugging Face JPEG plate shard,
+holds out a well, and trains with native 128×128 center crops and MLflow logging.
+Requires the Hugging Face `datasets` package and internet access for ingestion;
+preparation and inference checks can run without an MLflow server.
 
 ## Requirements
 See the project's `pyproject.toml`.
