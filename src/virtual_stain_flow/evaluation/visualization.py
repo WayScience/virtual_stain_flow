@@ -126,7 +126,8 @@ def plot_predictions_grid(
     :param save_path: If provided, saves the figure to this path.
     :param compact_save: Choose the save DPI from the displayed patch dimensions.
         The most demanding input, target, or prediction panel sets the resolution.
-        Raw overview panels share that DPI. The default save DPI is 300.
+        Raw overview panels share that DPI. A minimum of 10 DPI keeps tiny patches
+        renderable. The default save DPI is 300.
     :param cmap: Matplotlib colormap for image display (default: "gray").
     :param panel_width: Width of each panel in inches (default: 4.0).
     :param show_plot: Whether to display the plot (default: True).
@@ -361,6 +362,10 @@ def plot_predictions_grid(
     if save_path:
         dpi = 300
         if compact_save:
+            # Finalize automatic layout, then prevent savefig from reflowing it
+            # at the calculated DPI and invalidating the measured panel sizes.
+            fig.canvas.draw()
+            fig.set_layout_engine("none")
             # Each column has the same image shape in all rows. Use its active
             # axes bounds after imshow's aspect adjustment and subplot spacing.
             patch_dpis = []
@@ -369,7 +374,8 @@ def plot_predictions_grid(
                 bounds = ax.get_position()
                 patch_dpis.extend((width / (bounds.width * fig_width),
                                    height / (bounds.height * fig_height)))
-            dpi = max(patch_dpis)
+            # Very low DPI can fail in FreeType while rendering panel text.
+            dpi = max(10, max(patch_dpis))
         fig.savefig(save_path, bbox_inches="tight", dpi=dpi)
     if show_plot:
         plt.show()
