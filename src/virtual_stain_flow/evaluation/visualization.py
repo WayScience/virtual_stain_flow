@@ -2,10 +2,10 @@
 visualization.py
 
 Core visualization tools for plotting model predictions alongside inputs and targets.
-Supports both BaseImageDataset and CropImageDataset with optional metrics display.
+Supports paired datasets, including RAM caches, with optional metrics display.
 """
 
-from typing import List, Literal, Optional, Tuple, Union
+from typing import List, Literal, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -14,12 +14,9 @@ import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
 from torch.utils.data import TensorDataset
 
-from ..datasets.base_dataset import BaseImageDataset
-from ..datasets.crop_dataset import CropImageDataset
-from ..datasets.base_wrapper_dataset import BaseWrapperDataset
 from .evaluation_utils import evaluate_per_image_metric
 from .predict_utils import predict_image
-from .visualization_utils import extract_samples_from_dataset
+from .visualization_utils import DatasetType, extract_samples_from_dataset
 from .display_normalization import DisplayLimits, image_norms, unpaired_norms
 
 
@@ -365,7 +362,7 @@ def plot_predictions_grid(
 
 
 def plot_dataset_grid(
-    dataset: Union[BaseImageDataset, CropImageDataset, BaseWrapperDataset],
+    dataset: DatasetType,
     indices: List[int],
     save_path: Optional[str] = None,
     **kwargs,
@@ -375,7 +372,7 @@ def plot_dataset_grid(
 
     Convenience wrapper around `plot_predictions_grid` for visualizing dataset contents.
 
-    :param dataset: BaseImageDataset, CropImageDataset, or BaseWrapperDataset to visualize.
+    :param dataset: A paired dataset to visualize, including RAM caches and subsets.
         Note that if using a wrapper dataset, the raw images and patch coordinates
         if applicable will be based on the wrapped __get_item__ and metadata.
     :param indices: List of dataset indices to display.
@@ -409,7 +406,7 @@ def plot_dataset_grid(
 
 def plot_predictions_grid_from_model(
     model: torch.nn.Module,
-    dataset: Union[BaseImageDataset, CropImageDataset, BaseWrapperDataset],
+    dataset: DatasetType,
     indices: List[int],
     metrics: List[torch.nn.Module],
     device: str = "cuda",
@@ -425,7 +422,7 @@ def plot_predictions_grid_from_model(
     3. Plot the snapshot and predictions using `plot_predictions_grid`.
 
     :param model: PyTorch model for inference.
-    :param dataset: BaseImageDataset, CropImageDataset, or BaseWrapperDataset to visualize.
+    :param dataset: A paired dataset to visualize, including RAM caches and subsets.
         Note that if using a wrapper dataset, the predictions will be based on the
         wrapper __get_item__ input whereas the raw images and patch coordinates
         if applicable will be based on the wrapped __get_item__ and metadata.

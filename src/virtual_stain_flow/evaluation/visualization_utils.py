@@ -9,12 +9,16 @@ from typing import List, Optional, Sequence, Tuple, Union
 import numpy as np
 import torch
 
-from ..datasets.base_dataset import BaseImageDataset
+from torch.utils.data import Dataset
+
 from ..datasets.base_wrapper_dataset import BaseWrapperDataset
-from ..datasets.crop_dataset import CropImageDataset
+from ..datasets.ram_cache_dataset import (
+    resolve_dataset_index,
+    crop_context_after_access,
+)
 
 PatchCoords = Tuple[int, int, int, int]
-DatasetType = Union[BaseImageDataset, CropImageDataset, BaseWrapperDataset]
+DatasetType = Union[Dataset, BaseWrapperDataset]
 
 
 def _to_numpy_image(value: Union[np.ndarray, torch.Tensor], name: str) -> np.ndarray:
@@ -100,29 +104,14 @@ def extract_samples_from_dataset(
         Wrappers around crop datasets must keep the underlying crop metadata
         synchronized with the sample they return.
 
-    :param dataset: A BaseImageDataset, CropImageDataset, or BaseWrapperDataset.
+    :param dataset: A paired dataset, including RAM caches and nested subsets.
     :param indices: Dataset indices to extract, in the displayed order.
     :return: Tuple of inputs, targets, raw images, crop coordinates, input channel
         names, and target channel names. Image arrays have shape (N, C, H, W).
         Channel names are None when unavailable or inconsistent with the image
-        channels. Raw images and patch coordinates are None unless the dataset is
-        a CropImageDataset or wraps one. Patch coordinates are (x, y, width, height).
+        channels. Raw images and patch coordinates are returned when every sample
+        has crop context. Patch coordinates are (x, y, width, height).
     """
-    if isinstance(dataset, BaseWrapperDataset):
-        metadata_dataset = dataset.original
-        crop_dataset = metadata_dataset if isinstance(metadata_dataset, CropImageDataset) else None
-    elif isinstance(dataset, CropImageDataset):
-        metadata_dataset = dataset
-        crop_dataset = dataset
-    elif isinstance(dataset, BaseImageDataset):
-        metadata_dataset = dataset
-        crop_dataset = None
-    else:
-        raise ValueError(
-            "Unsupported dataset type. Expected BaseImageDataset, CropImageDataset, "
-            "or BaseWrapperDataset."
-        )
-
     if not indices:
         raise ValueError("Indices list cannot be empty.")
     if min(indices) < 0 or max(indices) >= len(dataset):
@@ -131,10 +120,11 @@ def extract_samples_from_dataset(
             f"requested indices: {indices}"
         )
 
+    metadata_dataset, _ = resolve_dataset_index(dataset, indices[0])
     inputs = _ImageBatch(len(indices), "Dataset inputs")
     targets = _ImageBatch(len(indices), "Dataset targets")
-    raw_images = _ImageBatch(len(indices), "Crop raw images") if crop_dataset is not None else None
-    patch_coords: Optional[List[PatchCoords]] = [] if crop_dataset is not None else None
+    raw_images: Optional[_ImageBatch] = None
+    patch_coords: Optional[List[PatchCoords]] = None
 
     for index in indices:
         # Need to access and cast single image samples of
@@ -143,16 +133,18 @@ def extract_samples_from_dataset(
         inputs.append(_to_numpy_image(input_image, "Dataset input"))
         targets.append(_to_numpy_image(target_image, "Dataset target"))
 
-        if crop_dataset is not None and raw_images is not None and patch_coords is not None:
-            raw_image = crop_dataset.original_input_image
-            crop_info = crop_dataset.crop_info
-            if raw_image is None or crop_info is None:
-                raise RuntimeError("Crop image metadata was not populated after dataset access.")
-
-            raw_images.append(_to_numpy_image(raw_image, "Crop raw image"))
-            patch_coords.append(
-                (crop_info.x, crop_info.y, crop_info.width, crop_info.height)
-            )
+        context = crop_context_after_access(dataset, index)
+        if context is not None:
+            if raw_images is None:
+                if inputs._position != 1:
+                    raise ValueError("Cannot mix samples with and without crop context.")
+                raw_images = _ImageBatch(len(indices), "Crop raw images")
+                patch_coords = []
+            raw_images.append(_to_numpy_image(context.input_image, "Crop raw image"))
+            assert patch_coords is not None
+            patch_coords.append(context.coords)
+        elif raw_images is not None:
+            raise ValueError("Cannot mix samples with and without crop context.")
 
     input_batch = inputs.batch
     target_batch = targets.batch
@@ -165,6 +157,6 @@ def extract_samples_from_dataset(
         target_batch,
         raw_batch,
         patch_coords,
-        _get_channel_names(metadata_dataset.input_channel_keys, input_batch.shape[1]),
-        _get_channel_names(metadata_dataset.target_channel_keys, target_batch.shape[1]),
+        _get_channel_names(getattr(metadata_dataset, "input_channel_keys", None), input_batch.shape[1]),
+        _get_channel_names(getattr(metadata_dataset, "target_channel_keys", None), target_batch.shape[1]),
     )
