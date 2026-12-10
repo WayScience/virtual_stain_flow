@@ -1,8 +1,4 @@
 """Eager CPU cache for aligned channel-first image pairs.
-
-Cache deterministic preprocessing; put stochastic paired transforms outside
-materialization. Array-backed datasets have no file manifest or FOV metadata
-unless explicitly supplied by a crop operation.
 """
 from dataclasses import dataclass
 from typing import Callable, Optional
@@ -19,7 +15,7 @@ class CropContext:
     coords: tuple[int, int, int, int]
 
 
-def resolve_dataset_index(dataset, index):
+def resolve_dataset_index(dataset: torch.utils.data.Dataset, index: int) -> tuple[torch.utils.data.Dataset, int]:
     """Resolve index-preserving VSF wrappers and PyTorch subsets in any order."""
     from .base_wrapper_dataset import BaseWrapperDataset
     while True:
@@ -32,7 +28,7 @@ def resolve_dataset_index(dataset, index):
             return dataset, int(index)
 
 
-def crop_context_after_access(dataset, index):
+def crop_context_after_access(dataset: torch.utils.data.Dataset, index: int) -> CropContext | None:
     """Get context after dataset[index] was accessed (native crops are stateful)."""
     from .crop_dataset import CropImageDataset
     leaf, index = resolve_dataset_index(dataset, index)
@@ -48,7 +44,8 @@ def crop_context_after_access(dataset, index):
     return None
 
 
-def _channel_names(names, count, prefix):
+def _channel_names(names: list[str] | str | None, count: int, prefix: str) -> list[str]:
+    """Resolve channel names for a given count and prefix."""
     names = [names] if isinstance(names, str) else list(names) if names is not None else [f'{prefix}{i}' for i in range(count)]
     if len(names) != count:
         raise ValueError(f'Expected {count} {prefix} channel names, got {len(names)}')
@@ -56,16 +53,29 @@ def _channel_names(names, count, prefix):
 
 
 class RAMCacheDataset(Dataset):
-    """CPU tensors (N,C,H,W), with optional per-access paired transform.
-
-    Construction from CPU arrays/tensors is zero-copy when possible. Cache
-    storage is read-only by convention; transforms get clones. No implicit
-    normalization or dtype conversion. Use from_dataset to cache an existing
-    dataset after deterministic preprocessing, including CropImageDataset.
     """
-    def __init__(self, inputs, targets, *, input_channel_keys=None,
-                 target_channel_keys=None, transform: Optional[Callable] = None,
-                 crop_contexts=None):
+    CPU tensors (N,C,H,W), with optional per-access paired transform.
+    """
+    def __init__(
+        self, 
+        inputs: torch.Tensor, 
+        targets: torch.Tensor, 
+        *, 
+        input_channel_keys: Optional[list[str]] = None,
+        target_channel_keys: Optional[list[str]] = None, 
+        transform: Optional[Callable] = None,
+        crop_contexts: Optional[list[CropContext]] = None
+    ):
+        """
+        Initialize a RAMCacheDataset with input and target tensors.
+
+        :param inputs: Input tensor of shape (N, C, H, W).
+        :param targets: Target tensor of shape (N, C, H, W).
+        :param input_channel_keys: Names of input channels.
+        :param target_channel_keys: Names of target channels.
+        :param transform: Transform to apply per access.
+        :param crop_contexts: Crop contexts for each sample.
+        """
         self.inputs = torch.as_tensor(inputs).detach().cpu()
         self.targets = torch.as_tensor(targets).detach().cpu()
         if (self.inputs.ndim != 4 or self.targets.ndim != 4 or not len(self.inputs)
@@ -82,29 +92,42 @@ class RAMCacheDataset(Dataset):
     def __len__(self):
         return len(self.inputs)
 
-    def __getitem__(self, index):
+    def __getitem__(self, index: int):
         x, y = self.inputs[index], self.targets[index]
         if self.transform is not None:
             x, y = self.transform(x.clone(), y.clone())
         return x.contiguous(), y.contiguous()
 
-    def crop_context(self, index):
+    def crop_context(self, index: int):
         return None if self._contexts is None else self._contexts[index]
 
-    def with_transform(self, transform=None):
+    def with_transform(self, transform: Callable | None = None):
         """A new view with the same cache storage (e.g. unaugmented previews)."""
         return type(self)(self.inputs, self.targets, input_channel_keys=self.input_channel_keys,
                           target_channel_keys=self.target_channel_keys, transform=transform,
                           crop_contexts=self._contexts)
 
     @classmethod
-    def from_dataset(cls, dataset, *, indices=None, transform=None,
-                     input_channel_keys=None, target_channel_keys=None, preserve_crop_context=True):
-        """Materialize fixed-size samples once; indices follow source order.
+    def from_dataset(
+        cls, 
+        dataset: torch.utils.data.Dataset, 
+        *, 
+        indices: list[int] | None = None, 
+        transform: Callable | None = None,
+        input_channel_keys: list[str] | None = None, 
+        target_channel_keys: list[str] | None = None, 
+        preserve_crop_context: bool = True
+    ):
+        """
+        Cache a dataset into RAM for faster access.
 
-        Native crop context is copied once per source FOV, not per crop. Disable
-        preserve_crop_context to avoid retaining full images in memory.
-        Stochastic transforms already inside dataset are frozen by materialization.
+        :param dataset: Source dataset to cache.
+        :param indices: Indices of samples to cache.
+        :param transform: Transform to apply per access.
+        :param input_channel_keys: Names of input channels.
+        :param target_channel_keys: Names of target channels.
+        :param preserve_crop_context: Whether to preserve crop contexts.
+        :return: A new RAMCacheDataset instance.
         """
         indices = list(range(len(dataset))) if indices is None else list(indices)
         if not indices:
@@ -137,7 +160,7 @@ class RAMCacheDataset(Dataset):
                    target_channel_keys=target_channel_keys if target_channel_keys is not None else getattr(leaf, 'target_channel_keys', None),
                    crop_contexts=contexts if any(c is not None for c in contexts) else None)
 
-    def get_image_dimensions(self, index, channels):
+    def get_image_dimensions(self, index: int, channels: list[str]) -> tuple[tuple[int, int], ...]:
         """Width/height pairs for the native VSF crop generators."""
         if not 0 <= index < len(self):
             raise IndexError(index)
@@ -147,7 +170,7 @@ class RAMCacheDataset(Dataset):
         h, w = self.inputs.shape[-2:]
         return tuple((w, h) for _ in channels)
 
-    def crop(self, crop_specs, *, transform=None):
+    def crop(self, crop_specs: dict[int, list[tuple[tuple[int,int], int, int]]], *, transform: Callable | None = None):
         """Materialize VSF CropMap crops from unaugmented RAM images.
 
         Keep references to parent FOVs for visualization; nested crop coordinates
@@ -176,13 +199,13 @@ class RAMCacheDataset(Dataset):
         return type(self)(torch.stack(xs), torch.stack(ys), input_channel_keys=self.input_channel_keys,
                           target_channel_keys=self.target_channel_keys, transform=transform, crop_contexts=contexts)
 
-    def crop_using(self, how, *, transform=None, **kwargs):
+    def crop_using(self, how: Callable, *, transform: Callable | None = None, **kwargs):
         """Apply a native center, tile or point-centered crop generator in RAM."""
         return self.crop(how(dataset=self, **kwargs), transform=transform)
 
 
-def sample_dimensions(dataset, index, channels):
-    """Native file-backed dimensions or RAM-backed dimensions; no fake manifest."""
+def sample_dimensions(dataset: torch.utils.data.Dataset, index: int, channels: list[str]) -> tuple[int, int]:
+    """Helper to get image dimensions from RAM or file-backed datasets."""
     if isinstance(dataset, RAMCacheDataset):
         return dataset.get_image_dimensions(index, channels)
     return dataset.file_state.manifest.get_image_dimensions(index, channels=channels)
