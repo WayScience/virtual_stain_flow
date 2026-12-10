@@ -5,6 +5,20 @@
 # 
 # This notebook demonstrates how to train `virtual_stain_flow.models` module,
 # demoing with trainer and logging. 
+# 
+# ## Pre-requisite
+# A mlflow tracking server must be started separate of training!
+# 
+# e.g.
+# ```{bash}
+# mlflow server \
+# # optionally configure backend location if you don't want mlflow to auto select for you
+# # --backend-store-uri [some location / mlflow.sqlite] \
+# # --default-artifact-root [some location / artifacts] \
+#   --serve-artifacts \
+#   --host 127.0.0.1 \
+#   --port 5000 # change port if conflict
+# ```
 
 # ## Dependencies
 

@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),  
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.12] - 2026-12-05
+
+### Added
+
+#### Hugging Face image dataset support
+- Added `HuggingFaceImageDataset`, adapting a map-style Hugging Face `Dataset` split to the paired image interface used by VSF trainers and visualization utilities. 
+
+#### Hugging Face training example
+- Added a CPJUMP JPEG example pairing ch07 middle-plane brightfield with ch05 DNA from a selected plate shard, with complete-pair validation and well-level train/validation separation before cropping.
+
+---
+
 ## [0.4.11] - 2026-10-15
 
 ### Refactored
