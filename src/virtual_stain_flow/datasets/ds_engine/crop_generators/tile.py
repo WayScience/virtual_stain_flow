@@ -18,6 +18,7 @@ from typing import List
 from .crop_summary import warn_formatted_crop_summary
 from .protocol import CropMap, CropSpec
 from ...base_dataset import BaseImageDataset
+from ...ram_cache_dataset import RAMCacheDataset, sample_dimensions
 from ..ds_utils import (
 	_get_active_channels,
 	_validate_same_dimensions_across_channels
@@ -82,7 +83,7 @@ def _compute_centered_tile_crops(
 
 
 def generate_tile_crops(
-	dataset: BaseImageDataset,
+	dataset: BaseImageDataset | RAMCacheDataset,
 	crop_size: int,
 	verbose: bool = False,
 ) -> CropMap:
@@ -94,8 +95,7 @@ def generate_tile_crops(
 	tiles of size `crop_size` as possible along each axis, then centers
 	the tile grid within the remaining field of view.
 
-	:param dataset: A BaseImageDataset instance (or compatible object with
-		`file_state.manifest` attribute supporting `get_image_dimensions()`).
+	:param dataset: A file-backed or RAM-cached image dataset.
 	:param crop_size: Size of the square crop tile (same width and height).
 	:param verbose: If True, emit summary statistics for crop generation.
 	:return: Dictionary mapping manifest indices to lists of crop specs.
@@ -113,13 +113,12 @@ def generate_tile_crops(
 			"target_channel_keys on the dataset before generating crops."
 		)
 
-	manifest = dataset.file_state.manifest
 	crop_specs: CropMap = {}
 	tile_count_distribution: dict[int, int] = {}
 	total_samples = len(dataset)
 
 	for idx in range(total_samples):
-		dims = manifest.get_image_dimensions(idx, channels=active_channels)
+		dims = sample_dimensions(dataset, idx, channels=active_channels)
 
 		width, height = _validate_same_dimensions_across_channels(
 			dims, active_channels, idx

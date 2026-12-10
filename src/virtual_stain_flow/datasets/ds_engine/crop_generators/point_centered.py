@@ -9,6 +9,7 @@ import numpy as np
 from .crop_summary import warn_formatted_crop_summary
 from .protocol import CropMap
 from ...base_dataset import BaseImageDataset
+from ...ram_cache_dataset import RAMCacheDataset, sample_dimensions
 from ..ds_utils import (
     _get_active_channels, 
     _validate_same_dimensions_across_channels
@@ -59,7 +60,7 @@ def _compute_point_centered_crops(
 
 
 def generate_point_centered_crops(
-    dataset: BaseImageDataset,
+    dataset: BaseImageDataset | RAMCacheDataset,
     crop_size: int | None = None,
     mapping: list[dict[str, np.ndarray]] | None = None,
     verbose: bool = False,
@@ -68,7 +69,7 @@ def generate_point_centered_crops(
     Generate crop specifications centered around specified points 
         for each image in the dataset.
     
-    :param dataset: BaseImageDataset containing the images and metadata.
+    :param dataset: File-backed or RAM-cached dataset containing the images and metadata.
     :param crop_size: Size of the crops to generate. Made optional 
         for better error handling when called from the CropImageDataset
         .from_base_dataset class method. 
@@ -101,14 +102,13 @@ def generate_point_centered_crops(
             "target_channel_keys on the dataset before generating crops."
         )
     
-    manifest = dataset.file_state.manifest
     crop_specs: dict[int, list[tuple[tuple[int, int], int, int]]] = {}
     skipped_points_per_image: list[int] = []
     accepted_points_per_image: list[int] = []
 
     for idx in range(len(dataset)):
         
-        dims = manifest.get_image_dimensions(idx, channels=active_channels)
+        dims = sample_dimensions(dataset, idx, channels=active_channels)
 
         width, height = _validate_same_dimensions_across_channels(
             dims, active_channels, idx
